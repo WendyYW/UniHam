@@ -1,1 +1,2 @@
 model/DeepH/model.zip filter=lfs diff=lfs merge=lfs -text
+checkpoint/deeph/model.zip filter=lfs diff=lfs merge=lfs -text
