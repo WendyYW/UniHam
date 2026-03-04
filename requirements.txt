@@ -1,0 +1,21 @@
+# UniHam Global Dependencies
+# Install: pip install -r requirements.txt
+
+# Core
+numpy>=1.21
+scipy>=1.7
+h5py>=3.0
+pymatgen>=2022.0
+
+# HamGNN dependencies (see model/HamGNN/HamGNN.yaml for full environment)
+torch>=1.11
+torch-geometric>=2.0
+pytorch-lightning>=1.5
+e3nn>=0.5
+
+# General utilities
+tqdm
+pyyaml
+pandas
+matplotlib
+scikit-learn
