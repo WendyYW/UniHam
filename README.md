@@ -38,7 +38,7 @@ Uni-Ham/
 │
 ├── checkpoint/
 │   ├── hamgnn/
-│   │   └── checkpoint.ckpt           # HamGNN pretrained weights (80k data)
+│   │   └── checkpoint.ckpt           # HamGNN pretrained weights 
 │   └── deeph/
 │       └── model/                    # DeepH pretrained model
 │
@@ -50,9 +50,9 @@ Uni-Ham/
 
 ## Dataset
 
-The full UniHam dataset contains **80,000+** structures for training and **2,001** structures for testing. Due to size constraints, this repository includes **100 example structures** from the test set.
+The full UniHam dataset contains **80,000+** structures for training and **2,001** structures for testing. Due to size constraints, this repository includes **10 example structures** from the test set.
 
-**Full dataset download**: The complete dataset will be available on [Zenodo/Hugging Face] (link to be added).
+**Full dataset download**: The complete dataset will be available  (link will be added).
 
 Each structure directory contains:
 | File | Description |
@@ -61,6 +61,13 @@ Each structure directory contains:
 | `openmx.out` | OpenMX calculation output with orbital/structure info |
 | `openmx.scfout` | Binary SCF output containing Hamiltonian matrices |
 | `openmx.std` | Standard output log |
+
+## Checkpoint
+
+The checkpoints for HamGNN and DeepH can be downloaded from the links below. To run the tests directly, please place them into their respective directories: `checkpoint/hamgnn/` and `checkpoint/deeph/`.
+
+- **HamGNN**: [Download Link](https://drive.google.com/file/d/1r-strlX457q_Z0uIbxA8r_Dyt1IpZUoE/view?usp=drive_link)
+- **DeepH**: [Download Link](https://drive.google.com/file/d/1nrmTsQchG1vyk9i4-sBCYxcKfIww62_D/view?usp=drive_link)
 
 ## Quick Start
 
@@ -156,11 +163,11 @@ See [benchmark/README.md](benchmark/README.md) for the complete evaluation guide
 
 ### HamGNN Training
 
-HamGNN 的训练流程包括 **数据预处理** 和 **模型训练** 两个阶段。
+The training pipeline for HamGNN consists of two stages: **Data Preprocessing** and **Model Training**.
 
 #### Step 1: Graph Data Generation (Training)
 
-使用 `graph_data_gen_mpi.py` 将 OpenMX 原始数据转换为 NPZ 格式的图数据。需要准备一个 YAML 配置文件：
+Use `graph_data_gen_mpi.py` to convert raw OpenMX data into NPZ-formatted graph data. A YAML configuration file is required:
 
 ```yaml
 # graph_data_gen_config.yaml
@@ -175,7 +182,7 @@ scfout_file_name: 'openmx.scfout'
 soc_switch: True
 ```
 
-然后通过 SLURM array job 并行处理（以 100 个分片为例）：
+Then, process the data in parallel via a SLURM array job (using 100 splits as an example):
 
 ```bash
 #!/bin/bash
@@ -194,7 +201,7 @@ python model/HamGNN/utils_openmx/graph_data_gen_mpi.py \
 
 #### Step 2: Convert NPZ to LMDB
 
-将上一步生成的多个 NPZ 文件合并为 LMDB 格式，以便高效训练：
+Merge the multiple NPZ files generated in the previous step into the LMDB format for efficient training:
 
 ```bash
 python model/HamGNN/utils_openmx/convert2lmdb.py \
@@ -204,11 +211,11 @@ python model/HamGNN/utils_openmx/convert2lmdb.py \
     --batch-size 200
 ```
 
-> **注意**：`--workers` 控制并行进程数，内存不足时应降低（建议 4）。`--output` 不指定时默认为 `<input-dir>/data.lmdb`。LMDB 文件为稀疏文件，`--map-size-tb` 默认 10TB，实际占用空间取决于数据量。
+> **Note**: `--workers` controls the number of parallel processes; reduce this if memory is insufficient (4 is recommended). If `--output` is not specified, it defaults to `<input-dir>/data.lmdb`. The LMDB file is a sparse file; `--map-size-tb` defaults to 10TB, but the actual disk space used depends on the data volume.
 
 #### Step 3: Training
 
-修改训练配置文件 `config.yaml`，设置数据路径和训练参数：
+Modify the training configuration file `config.yaml` to set data paths and training parameters:
 
 ```yaml
 dataset_params:
@@ -223,7 +230,7 @@ optim_params:
   lr: 0.001
   max_epochs: 100
   warmup_steps: 10
-  accumulation_steps: 4           # 梯度累积步数
+  accumulation_steps: 4           # Number of gradient accumulation steps
   checkpoint_every_n_steps: 1000
 
 output_nets:
@@ -233,92 +240,92 @@ output_nets:
     soc_switch: True
 
 setup:
-  num_gpus: 8          # 使用的 GPU 数量
-  stage: fit           # fit: 训练; test: 推理
+  num_gpus: 8          # Number of GPUs to use
+  stage: fit           # fit: training; test: inference
   precision: 32
 ```
 
-启动多卡 DDP 训练：
+Start multi-GPU DDP training:
 
 ```bash
 HamGNN2.0 --config config.yaml
 ```
 
-> 模型支持 DDP 多卡并行训练（通过 CustomDDPPlugin 处理 NCCL 通信）、warmup 学习率调度、梯度累积等功能。训练日志和 checkpoint 会保存在 `profiler_params.train_dir` 指定的目录中。
+> The model supports DDP multi-GPU parallel training (handling NCCL communication via CustomDDPPlugin), warmup learning rate scheduling, and gradient accumulation. Training logs and checkpoints will be saved in the directory specified by `profiler_params.train_dir`.
 
 #### HamGNN Inference (Multi-GPU Parallel)
 
-推理阶段使用 `graph_data_gen_mul_npz.py` 生成**每个结构单独的 NPZ 文件**（区别于训练阶段的批量合并），然后通过多 GPU 并行脚本进行预测：
+In the inference stage, use `graph_data_gen_mul_npz.py` to generate **a separate NPZ file for each structure** (unlike the batch merging in the training stage). Then, perform predictions using the multi-GPU parallel script:
 
 ```bash
-# 1. 生成推理用图数据（每个结构一个 NPZ）
+# 1. Generate graph data for inference (one NPZ per structure)
 python model/HamGNN/utils_openmx/graph_data_gen_mul_npz.py \
     --config test_graph_data_gen.yaml \
     --workers 32 \
     --total_splits 100 \
     --split_index $SLURM_ARRAY_TASK_ID
 
-# 2. 生成 task_list.txt（结构名称列表）
+# 2. Generate task_list.txt (list of structure names)
 cd /path/to/npz_data
 ls -F | grep / | tr -d / > ../task_list.txt
 
-# 3. 多 GPU 并行推理（以 8 GPU 为例）
-# 脚本会自动分配任务到各 GPU
+# 3. Multi-GPU parallel inference (using 8 GPUs as an example)
+# The script will automatically distribute tasks across the GPUs
 bash run_predict.sh
 ```
 
-推理脚本为每个结构生成独立 YAML 配置并调用 HamGNN 预测，结果以 NPY 格式保存。
+The inference script generates an independent YAML configuration for each structure and calls HamGNN for prediction. The results are saved in NPY format.
 
 ---
 
 ### DeepH Training
 
-DeepH 基于 [DeepH-dock](https://github.com/kYangLi/DeepH-dock) 进行数据转换和训练。
+DeepH training and data conversion are based on [DeepH-dock](https://github.com/kYangLi/DeepH-dock).
 
 #### Step 1: Data Preparation
 
-使用 `dock` CLI 工具将 OpenMX 计算数据转换为 DeepH 格式：
+Use the `dock` CLI tool to convert OpenMX calculation data into the DeepH format:
 
 ```bash
-# 将 OpenMX 原始数据转换为 DeepH 格式
+# Convert raw OpenMX data to DeepH format
 dock convert openmx to-deeph ./openmx_calculations ./dft -p 2
 ```
 
-转换后的目录结构：
+The converted directory structure:
 
 ```
 inputs/
   |- dft/
       |- <structure_name>/
-          |- POSCAR           # 结构文件
-          |- info.json        # 元数据（元素、轨道信息等）
-          |- overlap.h5       # 重叠矩阵
-          |- hamiltonian.h5   # 哈密顿量
+          |- POSCAR           # Structure file
+          |- info.json        # Metadata (elements, orbital info, etc.)
+          |- overlap.h5       # Overlap matrix
+          |- hamiltonian.h5   # Hamiltonian
 ```
 
-详细说明请参考 [DeepH-dock 数据准备文档](https://deeph-pack-docs.readthedocs.io/en/latest/core_workflows/data_preparation.html)。
+For detailed instructions, please refer to the [DeepH-dock Data Preparation Documentation](https://deeph-pack-docs.readthedocs.io/en/latest/core_workflows/data_preparation.html).
 
 #### Step 2: Training
 
-准备 TOML 配置文件并启动训练：
+Prepare the TOML configuration file and start training:
 
 ```toml
 # train.toml
 [system]
-device = "gpu*8"          # 使用 8 块 GPU
+device = "gpu*8"          # Use 8 GPUs
 float_type = "fp32"
 
 [data]
-inputs_dir = "./inputs"   # 包含 dft/ 子目录
+inputs_dir = "./inputs"   # Contains the dft/ subdirectory
 outputs_dir = "./outputs"
 
 [data.graph]
 dataset_name = "UniHam_80k"
 graph_type = "HS"
-storage_type = "memory"   # 数据量大时使用 "disk"
+storage_type = "memory"   # Use "disk" for large datasets
 
 [model]
-net_type = "eagle"        # 高精度架构（~5M 参数）
+net_type = "eagle"        # High-precision architecture (~5M parameters)
 target_type = "H"
 loss_type = "mae"
 
@@ -340,7 +347,7 @@ init_learning_rate = 1E-3
 deeph-train train.toml
 ```
 
-> **关于 80k 数据训练的特别说明**：由于当前使用的 DeepH 版本暂时只能支持一次处理约 10,000 个结构的数据，因此在 80,000 结构的完整训练中，我们采用**分批轮训策略**：每一轮（epoch）从 80k 数据中分 8 次、不重不漏地随机选取约 8,000 个结构，再加上约 2,000 个验证数据（合计 ~10,000），依次进行训练。通过 `[process.train.continued]` 配置实现续训：
+> **Special Note on 80k Data Training**: Because the current version of DeepH can temporarily only process about 10,000 structures at a time, we use a **batched round-robin strategy** for the full 80,000-structure training. In each epoch, the 80k dataset is partitioned into 8 disjoint subsets, sequentially randomly selecting about 8,000 structures to ensure full coverage without overlap. Along with roughly 2,000 validation structures (totaling ~10,000), these are trained sequentially. Continuous training is enabled via the `[process.train.continued]` configuration:
 
 ```toml
 [process.train.continued]
@@ -351,7 +358,7 @@ previous_output_dir = "/path/to/previous_output"
 load_model_type = "latest"
 ```
 
-训练进度可通过日志文件实时监控：
+Training progress can be monitored in real-time through the log file:
 
 ```bash
 tail -f outputs/<timestamp>/deepx.log
@@ -396,6 +403,20 @@ If you use this dataset or benchmark in your research, please cite:
 }
 ```
 
-## License
+## Acknowledgments & Open Source Licenses
 
-This project is licensed under the terms specified in the [LICENSE](LICENSE) file.
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. 
+
+We would like to acknowledge and express our gratitude to the authors of the following excellent open-source projects, whose code has been integrated, modified, or referenced in this repository:
+
+* **[HamGNN](https://github.com/QuantumLab-ZY/HamGNN.git)**
+  * **Author:** QuantumLab-ZY
+  * **License:** GNU General Public License v3.0 (GPL-3.0)
+  * **Notes:** We have incorporated and potentially modified source code from this repository.
+
+* **[DeepH-dock](https://github.com/kYangLi/DeepH-dock.git)**
+  * **Author:** kYangLi
+  * **License:** [GPL-3.0] 
+  * **Notes:** We have incorporated and potentially modified source code from this repository.
+
+Please refer to the `LICENSE` file in the root directory for the full terms of the GPL-3.0 license.
