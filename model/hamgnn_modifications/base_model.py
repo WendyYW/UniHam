@@ -3,8 +3,8 @@ Descripttion:
 version: 
 Author: Yang Zhong
 Date: 2024-08-24 14:22:19
-LastEditors: Yang Zhong
-LastEditTime: 2024-11-28 22:14:26
+LastEditors: Yuewen Huang
+LastEditTime: 2026/4/10
 '''
 
 from __future__ import annotations
@@ -286,23 +286,23 @@ class BaseModel(nn.Module):
         cell_shift = []
 
         for idx_xtal, pos in enumerate(pos_batch):
-            # =========== [调试代码 START] ===========
-            # 1. 检查晶胞体积，防止塌缩
+            # =========== [Debug Code START] ===========
+            # 1. Check cell volume to prevent collapse
             current_cell = latt_batch[idx_xtal]
-            # 计算体积 (行列式)
+            # Compute volume (determinant)
             volume = torch.det(current_cell).abs()
-            
-            # 如果体积过小（例如小于 0.1），说明晶胞有问题
+
+            # If volume is too small (e.g., less than 0.1), the cell is problematic
             if volume < 0.1:
                 print(f"\n[CRITICAL WARNING] Rank {pos.device}: Found COLLAPSED CELL!")
                 print(f"Data Index in Batch: {idx_xtal}")
                 print(f"Cell Volume: {volume}")
                 print(f"Cell Matrix:\n{current_cell}")
                 print(f"Num Atoms: {len(pos)}")
-                # 跳过这个坏数据，或者抛出异常让用户看到
+                # Skip this bad data or raise an exception to alert the user
                 # raise ValueError("Cell volume is too small, check your data units!")
-            
-            # =========== [调试代码 END] ===========
+
+            # =========== [Debug Code END] ===========
 
             edge_index_temp, shifts_tmp, _ = neighbor_list_and_relative_vec(
                 pos,
@@ -313,20 +313,21 @@ class BaseModel(nn.Module):
                 pbc=True,
             )
             
-            # =========== [调试代码 START] ===========
-            # 2. 检查生成的边数量
+            # =========== [Debug Code START] ===========
+            # 2. Check the number of generated edges
             num_atoms = len(pos)
             num_edges = edge_index_temp.shape[1]
-            
-            # 如果每个原子的平均邻居数超过 500 (对于小分子这绝对不正常)，或者总边数异常大
+
+            # If the average number of neighbors per atom exceeds 500 (definitely abnormal for small molecules),
+            # or the total number of edges is abnormally large
             if num_edges > num_atoms * 500 or num_edges > 1000000:
                 print(f"\n[CRITICAL WARNING] Rank {pos.device}: EDGE EXPLOSION DETECTED!")
                 print(f"Atoms: {num_atoms}, But generated Edges: {num_edges}")
                 print(f"Average neighbors per atom: {num_edges/num_atoms:.2f}")
                 print(f"Cell Matrix:\n{current_cell}")
-                # 强制中断，避免显存撑爆导致整机卡死
+                # Force abort to prevent GPU memory overflow from crashing the entire machine
                 raise ValueError(f"Abnormal graph density detected! Atoms: {num_atoms}, Edges: {num_edges}")
-            # =========== [调试代码 END] ===========
+            # =========== [Debug Code END] ===========
 
             nbr_shift_temp = torch.einsum('ni, ij -> nj',  shifts_tmp.type_as(pos), latt_batch[idx_xtal])
             
@@ -337,7 +338,7 @@ class BaseModel(nn.Module):
             cell_shift.append(shifts_tmp)
             nbr_shift.append(nbr_shift_temp)
 
-        # ... 后续代码不变 ...
+        # ... rest of the code unchanged ...
 
         edge_index = torch.cat(edge_index, dim=-1).type_as(data.edge_index)
         cell_shift = torch.cat(cell_shift, dim=0).type_as(data.cell_shift)
