@@ -27,7 +27,7 @@ def _debug_log(location, message, data=None, hypothesis_id=""):
         rank = int(os.environ.get("LOCAL_RANK", os.environ.get("RANK", -1)))
         log_entry = {"timestamp": time.time(), "location": location, "message": message, "data": data or {}, "rank": rank, "hypothesisId": hypothesis_id, "sessionId": "debug-session"}
         os.makedirs(_DEBUG_LOG_DIR, exist_ok=True)
-        # 每个rank写入单独的文件，避免并发写入冲突
+        # Write to a separate file per rank to avoid concurrent write conflicts
         log_filename = f"debug_rank{rank}.log" if rank >= 0 else "debug.log"
         log_path = os.path.join(_DEBUG_LOG_DIR, log_filename)
         with open(log_path, "a") as f:
@@ -154,7 +154,7 @@ class Model(pl.LightningModule):
         """
         total_loss = torch.tensor(0.0, device=self.device)
         
-        # [DDP修复] 测试模式默认禁用分布式同步
+        # [DDP fix] Disable distributed sync by default in test mode
         if sync_dist is None:
             sync_dist = (mode != 'test')
         
@@ -172,8 +172,8 @@ class Model(pl.LightningModule):
                 # #endregion
                 
                 if component_loss > 1000:
-                    print(f"检测到异常 Loss! 样本索引可能是: {batch.indices if hasattr(batch, 'indices') else 'unknown'}")
-                    print(f"预测值 Max: {prediction.max()}, 真值 Max: {target.max()}")
+                    print(f"Abnormal loss detected! Sample index may be: {batch.indices if hasattr(batch, 'indices') else 'unknown'}")
+                    print(f"Prediction Max: {prediction.max()}, Target Max: {target.max()}")
                 
                 # Apply sparsity correction if available and applicable
                 if ('sparsity_ratio' in predictions and 
@@ -186,8 +186,8 @@ class Model(pl.LightningModule):
             # Weight and add the loss component
             total_loss += loss_dict["loss_weight"] * component_loss
             
-            # [DDP修复] 测试模式完全跳过 self.log()，避免 PyTorch Lightning 内部的 metrics 同步
-            # 这是解决 NCCL 超时死锁的关键
+            # [DDP fix] Completely skip self.log() in test mode to avoid internal metrics sync in PyTorch Lightning
+            # This is the key fix for NCCL timeout deadlocks
             if mode != 'test':
                 # Log the individual loss component (only for training/validation)
                 loss_name = getattr(loss_fn, "name", type(loss_fn).__name__.split(".")[-1])
@@ -220,8 +220,8 @@ class Model(pl.LightningModule):
         self._enable_position_gradients(batch)
         predictions = self(batch)
         loss = self.calculate_loss(batch, predictions, 'training')
-        # 每隔 1 个 step (即每个 batch) 往控制台强行打印一行
-        # 这样 tee 出来的文件就会每一行都有一个 loss 值
+        # Print a line to console every step (i.e., every batch)
+        # so the tee'd output file has a loss value on every line
         if self.global_step % 1 == 0: 
             print(f"Step: {self.global_step} | Train Loss: {loss.item():.6f}")
         self.log("training/total_loss", loss, on_step=True, on_epoch=True, prog_bar=True)
@@ -289,12 +289,12 @@ class Model(pl.LightningModule):
         _debug_log("Model.py:validation_epoch_end:entry", "Entering validation_epoch_end", {"num_outputs": len(validation_step_outputs), "is_global_zero": self.trainer.is_global_zero}, "B")
         # #endregion
         
-        # [NCCL修复] 移除手动 barrier 和绘图操作，避免 DDP 超时
-        # Lightning 内部已经处理了必要的同步，手动 barrier 会导致：
-        # - rank 0 执行绘图时其他 rank 在 barrier 处等待
-        # - 如果绘图超过 NCCL 超时阈值（默认600秒），会触发超时错误
+        # [NCCL fix] Remove manual barrier and plotting to avoid DDP timeout
+        # Lightning already handles necessary synchronization internally; manual barriers cause:
+        # - Other ranks waiting at the barrier while rank 0 is plotting
+        # - If plotting exceeds the NCCL timeout threshold (default 600s), a timeout error is triggered
         #
-        # 原代码（已注释）：
+        # Original code (commented out):
         # if torch.distributed.is_initialized():
         #     torch.distributed.barrier()
         # if self.trainer.is_global_zero:
@@ -302,8 +302,8 @@ class Model(pl.LightningModule):
         # if torch.distributed.is_initialized():
         #     torch.distributed.barrier()
         
-        # 现在直接返回，不执行任何可能导致 rank 不同步的操作
-        # 验证 loss 和 metrics 已经在 validation_step 中通过 self.log() 记录到 TensorBoard
+        # Return directly without performing any operations that could cause rank desynchronization
+        # Validation loss and metrics are already logged to TensorBoard via self.log() in validation_step
         
         # #region agent log
         _debug_log("Model.py:validation_epoch_end:exit", "Exiting validation_epoch_end", {"num_outputs": len(validation_step_outputs)}, "B")
@@ -311,13 +311,13 @@ class Model(pl.LightningModule):
 
     def on_test_start(self) -> None:
         """
-        在测试开始时初始化累积列表。
-        此方法在所有 rank 上都会被调用。
+        Initialize accumulation lists at the start of testing.
+        This method is called on all ranks.
         """
         self._test_outputs_accumulated = []
-        self._test_losses = []  # [DDP修复] 手动记录 loss，避免 PyTorch Lightning 同步
+        self._test_losses = []  # [DDP fix] Manually record loss to avoid PyTorch Lightning sync
         
-        # 获取分布式信息
+        # Get distributed info
         if torch.distributed.is_initialized():
             self._ddp_rank = torch.distributed.get_rank()
             self._ddp_world_size = torch.distributed.get_world_size()
@@ -358,13 +358,13 @@ class Model(pl.LightningModule):
         else:
             predictions = self(batch)
         
-        # [DDP修复] 完全禁用测试阶段的 self.log() 调用
-        # 原因：即使设置 sync_dist=False，PyTorch Lightning 内部仍会在 on_epoch_end 时
-        # 尝试同步 ResultMetric，导致 NCCL 超时死锁。
-        # 解决方案：不使用 self.log()，而是将 loss 手动保存，最后在 on_test_end 中处理
+        # [DDP fix] Completely disable self.log() calls during the test phase
+        # Reason: Even with sync_dist=False, PyTorch Lightning internally still attempts
+        # to synchronize ResultMetric at on_epoch_end, causing NCCL timeout deadlocks.
+        # Solution: Do not use self.log(); instead, manually save losses and process them in on_test_end
         test_loss = self.calculate_loss(batch, predictions, 'test', sync_dist=False)
         
-        # 手动记录 loss 到内部列表，避免 PyTorch Lightning 的 metrics 同步机制
+        # Manually record loss to internal list, bypassing PyTorch Lightning's metrics sync mechanism
         if not hasattr(self, '_test_losses'):
             self._test_losses = []
         self._test_losses.append(test_loss.detach().cpu().item())
@@ -382,7 +382,7 @@ class Model(pl.LightningModule):
             'processed_values': processed_values
         }
         
-        # [DDP] 累积每个 rank 的输出数据
+        # [DDP] Accumulate output data for each rank
         if hasattr(self, '_test_outputs_accumulated'):
             self._test_outputs_accumulated.append(output)
                 
@@ -390,43 +390,43 @@ class Model(pl.LightningModule):
     
     def on_test_end(self) -> None:
         """
-        在测试结束时保存每个 rank 的数据。
-        此方法在所有 rank 上都会被调用。
+        Save each rank's data at the end of testing.
+        This method is called on all ranks.
         """
         rank = getattr(self, '_ddp_rank', 0)
         world_size = getattr(self, '_ddp_world_size', 1)
         
-        # 获取日志目录 - 需要在所有 rank 之间同步以避免版本号不一致
+        # Get log directory - needs to be synchronized across all ranks to avoid version number inconsistencies
         log_dir = self.trainer.logger.log_dir
         
-        # [DDP修复] 同步 log_dir：使用 rank 0 的 log_dir 广播给所有 rank
-        # 注意：broadcast_object_list 是集体操作，必须在 early return 之前执行
-        # 否则某些 rank 提前 return 会导致其他 rank 死锁
+        # [DDP fix] Synchronize log_dir: broadcast rank 0's log_dir to all ranks
+        # Note: broadcast_object_list is a collective operation and must be executed before any early return;
+        # otherwise, some ranks returning early will cause other ranks to deadlock
         if world_size > 1:
             import torch.distributed as dist
             if dist.is_initialized():
-                # 使用 broadcast 同步 log_dir
+                # Broadcast log_dir using broadcast
                 log_dir_list = [log_dir]
                 dist.broadcast_object_list(log_dir_list, src=0)
                 log_dir = log_dir_list[0]
                 if rank != 0:
                     print(f"[Rank {rank}] Using synchronized log_dir from rank 0: {log_dir}")
         
-        # 现在可以安全地检查是否有数据需要保存
+        # Now safe to check if there is data to save
         if not hasattr(self, '_test_outputs_accumulated') or not self._test_outputs_accumulated:
             print(f"[Rank {rank}] No test outputs to save, skipping...")
             return
         
         os.makedirs(log_dir, exist_ok=True)
         
-        # [DDP修复] 打印该 rank 的测试 loss 统计
+        # [DDP fix] Print test loss statistics for this rank
         if hasattr(self, '_test_losses') and self._test_losses:
             avg_loss = np.mean(self._test_losses)
             print(f"[Rank {rank}] Test Loss (avg): {avg_loss:.6f} (from {len(self._test_losses)} batches)")
         
         print(f"[Rank {rank}] Saving {len(self._test_outputs_accumulated)} batches...")
         
-        # 每个 rank 保存自己的数据到带 rank 后缀的文件
+        # Each rank saves its own data to files with a rank suffix
         for loss_dict in self.losses:
             if "target" in loss_dict:
                 pred_key = loss_dict["prediction"]
@@ -439,12 +439,12 @@ class Model(pl.LightningModule):
                 pred = np.concatenate([out['pred'][pred_key] for out in self._test_outputs_accumulated])
                 target = np.concatenate([out['target'][target_key] for out in self._test_outputs_accumulated])
                 
-                # 保存到带 rank 后缀的文件
+                # Save to files with rank suffix
                 np.save(os.path.join(log_dir, f'prediction_{pred_key}_rank{rank}.npy'), pred)
                 np.save(os.path.join(log_dir, f'target_{target_key}_rank{rank}.npy'), target)
                 print(f"[Rank {rank}] Saved {pred_key}: {pred.shape}")
         
-        # 保存 post-processed values (如果有)
+        # Save post-processed values (if any)
         if self.post_processing is not None:
             post_processing_name = type(self.post_processing).__name__.split(".")[-1].lower()
             if post_processing_name == 'epc_output':
@@ -455,19 +455,19 @@ class Model(pl.LightningModule):
                     processed_values = np.concatenate(epc_data)
                     np.save(os.path.join(log_dir, f'processed_values_epc_mat_rank{rank}.npy'), processed_values)
         
-        # 写入完成标记文件
+        # Write completion marker file
         with open(os.path.join(log_dir, f'.rank{rank}_done'), 'w') as f:
             f.write('done')
         
         print(f"[Rank {rank}] Data saved to {log_dir}")
 
-        # DDP: rank0 等待所有 rank 保存完成后合并并绘图
+        # DDP: rank 0 waits for all ranks to finish saving, then merges and plots
         if world_size > 1:
             if rank == 0:
                 import time
                 print(f"[Rank 0] Waiting for all {world_size} ranks to finish saving...")
-                max_wait_time = 600  # 最多等待 10 分钟
-                wait_interval = 1  # 每秒检查一次
+                max_wait_time = 600  # Wait up to 10 minutes
+                wait_interval = 1  # Check every second
                 waited = 0
 
                 while waited < max_wait_time:
@@ -492,21 +492,21 @@ class Model(pl.LightningModule):
                 print(f"[Rank 0] Merging data from {world_size} ranks...")
                 self._merge_all_ranks_data(log_dir, world_size)
 
-                # 清理标记文件
+                # Clean up marker files
                 for r in range(world_size):
                     done_file = os.path.join(log_dir, f'.rank{r}_done')
                     if os.path.exists(done_file):
                         os.remove(done_file)
 
-                # [NCCL修复] 禁用测试阶段绘图，避免潜在的超时问题
-                # 原代码（已注释）：
+                # [NCCL fix] Disable plotting during the test phase to avoid potential timeout issues
+                # Original code (commented out):
                 # merged_outputs = self._load_merged_data(log_dir)
                 # if merged_outputs and self.trainer.is_global_zero:
                 #     self._plot_prediction_vs_target(merged_outputs, mode='test')
                 pass
         else:
-            # [NCCL修复] 单卡模式也禁用绘图，保持一致性
-            # 原代码（已注释）：
+            # [NCCL fix] Also disable plotting in single-GPU mode for consistency
+            # Original code (commented out):
             # if self.trainer.is_global_zero:
             #     self._plot_prediction_vs_target(self._test_outputs_accumulated, mode='test')
             pass
@@ -517,16 +517,18 @@ class Model(pl.LightningModule):
     def test_epoch_end(self, test_step_outputs: List[Dict]) -> None:
         """
         Process and log test results at the end of testing.
-        在 DDP 测试模式下，只有 rank 0 会调用此方法。
-        我们在这里等待所有 rank 完成保存，然后合并数据。
+        Process and log test results at the end of testing.
+        In DDP test mode, only rank 0 calls this method.
+        We wait here for all ranks to finish saving, then merge the data.
         """
-        # 注意：DDP 模式下每个 rank 的保存发生在 on_test_end()，并且 rank0 的合并/绘图
-        # 也发生在 on_test_end()（避免在 test_epoch_end 里等待尚未生成的 .rank*_done 导致假死）。
+        # Note: In DDP mode, each rank's saving occurs in on_test_end(), and rank 0's merging/plotting
+        # also occurs in on_test_end() (to avoid deadlock from waiting for .rank*_done files
+        # not yet generated in test_epoch_end).
         return
     
     def _merge_all_ranks_data(self, log_dir: str, world_size: int) -> None:
         """
-        合并所有 rank 的预测数据。
+        Merge prediction data from all ranks.
         """
         for loss_dict in self.losses:
             if "target" in loss_dict:
@@ -543,7 +545,7 @@ class Model(pl.LightningModule):
                     if os.path.exists(pred_file) and os.path.exists(target_file):
                         all_preds.append(np.load(pred_file))
                         all_targets.append(np.load(target_file))
-                        # 删除临时的 rank 文件
+                        # Remove temporary rank files
                         os.remove(pred_file)
                         os.remove(target_file)
                 
@@ -554,7 +556,7 @@ class Model(pl.LightningModule):
                     np.save(os.path.join(log_dir, f'target_{target_key}.npy'), merged_target)
                     print(f"[Merge] {pred_key}: {merged_pred.shape} (from {len(all_preds)} ranks)")
         
-        # 合并 EPC 数据
+        # Merge EPC data
         if self.post_processing is not None:
             all_epc = []
             for r in range(world_size):
@@ -569,7 +571,7 @@ class Model(pl.LightningModule):
     
     def _load_merged_data(self, log_dir: str) -> List[Dict]:
         """
-        加载合并后的数据用于绘图。
+        Load merged data for plotting.
         """
         outputs = []
         for loss_dict in self.losses:
@@ -807,7 +809,7 @@ class Model(pl.LightningModule):
         _debug_log("Model.py:_plot_prediction_vs_target:entry", f"mode={mode}", {"mode": mode, "num_outputs": len(step_outputs), "is_global_zero": self.trainer.is_global_zero}, "B")
         # #endregion
         
-        # [修复] 只有 rank 0 执行绘图和日志记录，避免DDP同步问题
+        # [Fix] Only rank 0 performs plotting and logging to avoid DDP sync issues
         if not self.trainer.is_global_zero:
             # #region agent log
             _debug_log("Model.py:_plot_prediction_vs_target:skip", f"Skipping plot (not global_zero)", {"mode": mode}, "B")
