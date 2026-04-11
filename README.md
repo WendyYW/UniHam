@@ -52,7 +52,18 @@ Uni-Ham/
 
 The full UniHam dataset contains **80,000+** structures for training and **2,001** structures for testing. Due to size constraints, this repository includes **10 example structures** from the test set.
 
-**Full dataset download**: The complete dataset will be available  (link will be added).
+**Full dataset download**: The complete dataset can be downloaded selectively using our provided tools. 
+
+- **Index File**: `wget https://ai4m.nscc-gz.cn/datasets/public/uni-ham/index.txt`
+- **Download Scripts**: We provide `download_data.sh` (Bash) and `download_data.py` (Python) to help you fetch a specific number of items or specific file types (e.g., only `.out` files).
+
+**Example usage:**
+```bash
+# Download the first 50 items (all file types)
+./download_data.sh 50
+
+# Download only .out files for the first 100 items
+python download_data.py -n 100 -e out
 
 Each structure directory contains:
 | File | Description |
