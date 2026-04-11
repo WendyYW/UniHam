@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-batch_compare_h5_mae.py -- 批量计算预测 H5 文件与基准 H5 文件之间的 Hamiltonian MAE
+batch_compare_h5_mae.py -- Batch compute Hamiltonian MAE between predicted and
+reference H5 files.
 
-功能说明:
-  遍历预测目录与基准目录下同名结构子文件夹, 逐结构对比 Hamiltonian 矩阵,
-  分别计算实部 MAE、虚部 MAE 以及 val_loss = (MAE_real + MAE_imag) / 2,
-  最终输出逐结构的 CSV 文件并打印汇总统计信息。
+Description:
+  Iterates over structure subdirectories shared between the prediction and
+  reference directories, compares Hamiltonian matrices per structure, and
+  computes real-part MAE, imaginary-part MAE, and
+  val_loss = (MAE_real + MAE_imag) / 2.
+  Outputs a per-structure CSV file and prints summary statistics.
 
-用法示例:
+Usage example:
   python batch_compare_h5_mae.py \
       --pred-dir /path/to/predictions \
       --ref-dir  /path/to/benchmark \
@@ -27,38 +30,38 @@ import h5py
 import numpy as np
 
 # ---------------------------------------------------------------------------
-# 常量: 预测文件可能的文件名, 以及基准文件名
+# Constants: possible prediction filenames and the reference filename
 # ---------------------------------------------------------------------------
 PRED_FILENAMES = ["hamiltonian_pred.h5", "prediction_hamiltonian.h5"]
 BM_FILENAME = "hamiltonian.h5"
 
 
 # ---------------------------------------------------------------------------
-# 核心计算函数
+# Core computation function
 # ---------------------------------------------------------------------------
 def compute_mae_one_structure(struct_name: str,
                               pred_dir: str,
                               bm_dir: str) -> dict:
-    """计算单个结构的 Hamiltonian MAE。
+    """Compute the Hamiltonian MAE for a single structure.
 
     Parameters
     ----------
     struct_name : str
-        结构子目录名称。
+        Name of the structure subdirectory.
     pred_dir : str
-        预测 H5 文件所在的顶层目录。
+        Top-level directory containing predicted H5 files.
     bm_dir : str
-        基准 H5 文件所在的顶层目录。
+        Top-level directory containing reference H5 files.
 
     Returns
     -------
     dict
-        包含 structure, MAE_real, MAE_imag, val_loss 的字典;
-        如果出错则包含 error 字段。
+        Dictionary containing structure, MAE_real, MAE_imag, val_loss;
+        includes an error field if something went wrong.
     """
     result = {"structure": struct_name}
 
-    # 定位预测文件
+    # Locate prediction file
     pred_h5_path = None
     for fname in PRED_FILENAMES:
         candidate = os.path.join(pred_dir, struct_name, fname)
@@ -66,13 +69,13 @@ def compute_mae_one_structure(struct_name: str,
             pred_h5_path = candidate
             break
     if pred_h5_path is None:
-        result["error"] = "预测 H5 文件不存在"
+        result["error"] = "Prediction H5 file does not exist"
         return result
 
-    # 定位基准文件
+    # Locate reference file
     bm_h5_path = os.path.join(bm_dir, struct_name, BM_FILENAME)
     if not os.path.isfile(bm_h5_path):
-        result["error"] = "基准 H5 文件不存在"
+        result["error"] = "Reference H5 file does not exist"
         return result
 
     try:
@@ -82,7 +85,7 @@ def compute_mae_one_structure(struct_name: str,
             all_abs_real = []
             all_abs_imag = []
 
-            # 遍历基准文件中所有 atom_pair 键
+            # Iterate over all atom_pair keys in the reference file
             for key in bm_f.keys():
                 if key not in pred_f:
                     continue
@@ -92,12 +95,12 @@ def compute_mae_one_structure(struct_name: str,
 
                 if bm_data.shape != pred_data.shape:
                     result["error"] = (
-                        f"形状不匹配: key={key}, "
+                        f"Shape mismatch: key={key}, "
                         f"pred={pred_data.shape}, bm={bm_data.shape}"
                     )
                     return result
 
-                # 实部与虚部误差
+                # Real and imaginary part errors
                 diff_real = np.abs(pred_data.real - bm_data.real)
                 diff_imag = np.abs(pred_data.imag - bm_data.imag)
 
@@ -105,7 +108,7 @@ def compute_mae_one_structure(struct_name: str,
                 all_abs_imag.append(diff_imag.ravel())
 
             if not all_abs_real:
-                result["error"] = "无匹配的 atom_pair 键"
+                result["error"] = "No matching atom_pair keys found"
                 return result
 
             mae_real = float(np.mean(np.concatenate(all_abs_real)))
@@ -123,31 +126,31 @@ def compute_mae_one_structure(struct_name: str,
 
 
 # ---------------------------------------------------------------------------
-# 主函数
+# Main function
 # ---------------------------------------------------------------------------
 def main():
     parser = argparse.ArgumentParser(
-        description="批量计算预测 H5 与基准 H5 之间的 Hamiltonian MAE"
+        description="Batch compute Hamiltonian MAE between predicted and reference H5 files"
     )
     parser.add_argument(
         "--pred-dir", required=True,
-        help="预测 H5 文件所在的顶层目录"
+        help="Top-level directory containing predicted H5 files"
     )
     parser.add_argument(
         "--ref-dir", required=True,
-        help="基准 H5 文件所在的顶层目录"
+        help="Top-level directory containing reference H5 files"
     )
     parser.add_argument(
         "--output", required=True,
-        help="输出 CSV 文件路径"
+        help="Output CSV file path"
     )
     parser.add_argument(
         "--workers", type=int, default=64,
-        help="并行进程数 (默认: 64)"
+        help="Number of parallel processes (default: 64)"
     )
     parser.add_argument(
         "--limit", type=int, default=0,
-        help="仅处理前 N 个结构, 0 表示全部 (默认: 0)"
+        help="Only process the first N structures; 0 means all (default: 0)"
     )
     args = parser.parse_args()
 
@@ -157,15 +160,15 @@ def main():
     workers = args.workers
     limit = args.limit
 
-    # 校验目录是否存在
+    # Validate that directories exist
     if not os.path.isdir(pred_dir):
-        print(f"[错误] 预测目录不存在: {pred_dir}", file=sys.stderr)
+        print(f"[ERROR] Prediction directory not found: {pred_dir}", file=sys.stderr)
         sys.exit(1)
     if not os.path.isdir(bm_dir):
-        print(f"[错误] 基准目录不存在: {bm_dir}", file=sys.stderr)
+        print(f"[ERROR] Reference directory not found: {bm_dir}", file=sys.stderr)
         sys.exit(1)
 
-    # 获取基准目录下所有结构子目录
+    # Get all structure subdirectories from the reference directory
     struct_names = sorted([
         d for d in os.listdir(bm_dir)
         if os.path.isdir(os.path.join(bm_dir, d))
@@ -175,9 +178,9 @@ def main():
         struct_names = struct_names[:limit]
 
     total = len(struct_names)
-    print(f"共发现 {total} 个结构, 使用 {workers} 个进程并行计算 ...")
+    print(f"Found {total} structures, computing in parallel with {workers} workers ...")
 
-    # 并行计算
+    # Parallel computation
     results = []
     errors = []
     t0 = time.time()
@@ -199,9 +202,9 @@ def main():
 
             if i % 200 == 0 or i == total:
                 elapsed = time.time() - t0
-                print(f"  进度: {i}/{total}  耗时: {elapsed:.1f}s")
+                print(f"  Progress: {i}/{total}  Elapsed: {elapsed:.1f}s")
 
-    # 写入 CSV
+    # Write CSV
     fieldnames = ["structure", "MAE_real(eV)", "MAE_imag(eV)", "val_loss(eV)"]
     os.makedirs(os.path.dirname(os.path.abspath(output_csv)), exist_ok=True)
 
@@ -216,27 +219,27 @@ def main():
                 "val_loss(eV)": r["val_loss"],
             })
 
-    # 汇总统计
-    print(f"\n===== 计算完成 =====")
-    print(f"成功: {len(results)}  |  失败: {len(errors)}  |  总计: {total}")
-    print(f"结果已写入: {output_csv}")
+    # Summary statistics
+    print(f"\n===== Computation complete =====")
+    print(f"Success: {len(results)}  |  Failed: {len(errors)}  |  Total: {total}")
+    print(f"Results written to: {output_csv}")
 
     if results:
         mae_reals = [r["MAE_real"] for r in results]
         mae_imags = [r["MAE_imag"] for r in results]
         val_losses = [r["val_loss"] for r in results]
-        print(f"\n--- 汇总 (eV) ---")
-        print(f"MAE_real  均值: {np.mean(mae_reals):.6e}  "
-              f"中位数: {np.median(mae_reals):.6e}")
-        print(f"MAE_imag  均值: {np.mean(mae_imags):.6e}  "
-              f"中位数: {np.median(mae_imags):.6e}")
-        print(f"val_loss  均值: {np.mean(val_losses):.6e}  "
-              f"中位数: {np.median(val_losses):.6e}")
+        print(f"\n--- Summary (eV) ---")
+        print(f"MAE_real  mean: {np.mean(mae_reals):.6e}  "
+              f"median: {np.median(mae_reals):.6e}")
+        print(f"MAE_imag  mean: {np.mean(mae_imags):.6e}  "
+              f"median: {np.median(mae_imags):.6e}")
+        print(f"val_loss  mean: {np.mean(val_losses):.6e}  "
+              f"median: {np.median(val_losses):.6e}")
 
     if errors:
-        print(f"\n--- 失败结构 (前 20 条) ---")
+        print(f"\n--- Failed structures (first 20) ---")
         for e in errors[:20]:
-            print(f"  {e['structure']}: {e.get('error', '未知错误')}")
+            print(f"  {e['structure']}: {e.get('error', 'unknown error')}")
 
 
 if __name__ == "__main__":
