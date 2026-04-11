@@ -8,14 +8,14 @@
  """
 import os
 
-# === [关键修复] NCCL 超时设置 - 必须在 import torch 之前 ===
-# 方法1: 设置 PyTorch NCCL 超时环境变量（PyTorch 2.0+ 生效）
+# === [Critical fix] NCCL timeout settings - must be set before importing torch ===
+# Method 1: Set PyTorch NCCL timeout environment variable (effective in PyTorch 2.0+)
 os.environ["TORCH_NCCL_BLOCKING_WAIT"] = "1"
-# 方法2: 设置底层 NCCL 库的超时（某些系统/版本生效）
-os.environ["NCCL_TIMEOUT"] = "5400"  # 90分钟，单位秒
-os.environ["NCCL_ASYNC_ERROR_HANDLING"] = "1"  # 启用异步错误处理
-# 方法3: 设置 c10d 的超时（PyTorch 2.1+ 生效）
-os.environ["TORCH_DISTRIBUTED_DEBUG"] = "INFO"  # 启用分布式调试信息
+# Method 2: Set the underlying NCCL library timeout (effective on some systems/versions)
+os.environ["NCCL_TIMEOUT"] = "5400"  # 90 minutes, in seconds
+os.environ["NCCL_ASYNC_ERROR_HANDLING"] = "1"  # Enable async error handling
+# Method 3: Set c10d timeout (effective in PyTorch 2.1+)
+os.environ["TORCH_DISTRIBUTED_DEBUG"] = "INFO"  # Enable distributed debug info
 # =============================================================
 
 import socket
@@ -30,13 +30,13 @@ import torch
 
 # #region agent log
 _DEBUG_LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".debug_logs")
-_RUN_ID = datetime.now().strftime("%Y%m%d_%H%M%S")  # 使用启动时间作为运行ID
+_RUN_ID = datetime.now().strftime("%Y%m%d_%H%M%S")  # Use launch time as run ID
 def _debug_log(location, message, data=None, hypothesis_id=""):
     try:
         rank = int(os.environ.get("LOCAL_RANK", os.environ.get("RANK", -1)))
         log_entry = {"timestamp": _time.time(), "location": location, "message": message, "data": data or {}, "rank": rank, "hypothesisId": hypothesis_id, "sessionId": "debug-session", "runId": _RUN_ID}
         os.makedirs(_DEBUG_LOG_DIR, exist_ok=True)
-        # 每个rank写入单独的文件，避免并发写入冲突
+        # Write to a separate file per rank to avoid concurrent write conflicts
         log_filename = f"debug_rank{rank}.log" if rank >= 0 else "debug.log"
         log_path = os.path.join(_DEBUG_LOG_DIR, log_filename)
         with open(log_path, "a") as f:
@@ -44,14 +44,14 @@ def _debug_log(location, message, data=None, hypothesis_id=""):
     except: pass
 # #endregion
 # import torch.multiprocessing
-# # 将共享策略改为文件系统，绕过 /dev/shm 限制
+# # Set sharing strategy to file_system to bypass /dev/shm limitation
 # torch.multiprocessing.set_sharing_strategy('file_system')
 import torch.nn as nn
 import numpy as np
 import pytorch_lightning as pl
 from pytorch_lightning.loggers import TensorBoardLogger
 
-# === [修改 1] 引入必要的库 ===
+# === [Modification 1] Import required libraries ===
 from datetime import timedelta
 from pytorch_lightning.plugins import DDPPlugin 
 import torch.distributed as dist
@@ -101,15 +101,15 @@ def prepare_dataset(config):
     split_file = config.dataset_params.split_file
     graph_data_path = config.dataset_params.graph_data_path
 
-    # === [新增] 获取独立路径参数 ===
+    # === [Added] Get independent path parameters ===
     train_path = getattr(config.dataset_params, 'train_data_path', None)
     val_path = getattr(config.dataset_params, 'val_data_path', None)
     test_path = getattr(config.dataset_params, 'test_data_path', None)
-    # === [新增] 多LMDB顺序访问优化（避免DDP同步等待） ===
+    # === [Added] Multi-LMDB sequential access optimization (avoid DDP sync waiting) ===
     sequential_file_access = getattr(config.dataset_params, 'sequential_file_access', False)
     # ============================
     
-    # 修改逻辑：只有当路径既不是文件，也不是文件夹时，才尝试追加默认文件名
+    # Modified logic: only try appending the default filename when the path is neither a file nor a directory
     if os.path.exists(graph_data_path):
         pass 
     else:
@@ -138,7 +138,7 @@ def prepare_dataset(config):
         train_path=train_path,
         val_path=val_path,
         test_path=test_path,
-        sequential_file_access=sequential_file_access  # 传递顺序访问参数
+        sequential_file_access=sequential_file_access  # Pass sequential access parameter
     )
     
     return graph_dataset
@@ -207,8 +207,8 @@ def build_hamgnn_model(config):
     return graph_representation, output_module, post_processing_utility
 
 
-# === [关键修改 2] 定义自定义插件类，确保 NCCL 超时设置生效 ===
-# 超时时间配置（90分钟，足够处理大数据集）
+# === [Critical modification 2] Define custom plugin class to ensure NCCL timeout settings take effect ===
+# Timeout configuration (90 minutes, sufficient for large datasets)
 NCCL_TIMEOUT_MINUTES = 90
 
 class CustomDDPPlugin(DDPPlugin):
@@ -216,7 +216,7 @@ class CustomDDPPlugin(DDPPlugin):
         custom_timeout = timedelta(minutes=NCCL_TIMEOUT_MINUTES)
         
         if not torch.distributed.is_initialized():
-            # 情况1: 分布式环境未初始化，我们来初始化并设置超时
+            # Case 1: Distributed environment not initialized; we initialize it and set timeout
             print(f"[DDP] Initializing process group with timeout={NCCL_TIMEOUT_MINUTES} minutes")
             torch.distributed.init_process_group(
                 backend="nccl",
@@ -226,11 +226,11 @@ class CustomDDPPlugin(DDPPlugin):
                 timeout=custom_timeout
             )
         else:
-            # 情况2: 分布式环境已被其他方式初始化（如 torchrun）
-            # 尝试重新设置 ProcessGroup 的超时（PyTorch 2.0+ 支持）
+            # Case 2: Distributed environment already initialized by other means (e.g., torchrun)
+            # Try to re-set the ProcessGroup timeout (supported in PyTorch 2.0+)
             print(f"[DDP] Process group already initialized, attempting to update timeout...")
             try:
-                # 方法A: 通过 _get_default_group 设置（某些版本支持）
+                # Method A: Set via _get_default_group (supported in some versions)
                 default_pg = torch.distributed.distributed_c10d._get_default_group()
                 if hasattr(default_pg, '_set_default_timeout'):
                     default_pg._set_default_timeout(custom_timeout)
@@ -240,7 +240,7 @@ class CustomDDPPlugin(DDPPlugin):
                 print(f"[DDP] The timeout might still be the default 10 minutes.")
                 print(f"[DDP] Consider using: torchrun --nproc_per_node=8 --timeout 5400 ...")
         
-        # 调用父类方法继续后续配置
+        # Call parent method to continue subsequent configuration
         super().init_ddp_connection(global_rank, world_size)
 # =================================================================
 
@@ -256,8 +256,8 @@ def setup_trainer(config, callbacks):
         default_hp_metric=False
     )
 
-    # === [关键修改 3] 使用自定义插件 ===
-    # 注意：这里不需要传 timeout 参数，因为我们在 CustomDDPPlugin 内部手动设置了
+    # === [Critical modification 3] Use custom plugin ===
+    # Note: No need to pass timeout parameter here, as we set it manually inside CustomDDPPlugin
     ddp_plugin = CustomDDPPlugin(
         find_unused_parameters=True 
     )
@@ -278,7 +278,7 @@ def setup_trainer(config, callbacks):
         'gpus': config.setup.num_gpus, 
         'precision': config.setup.precision,
         'accelerator': 'ddp',
-        'plugins': ddp_plugin, # === 注入自定义插件 ===
+        'plugins': ddp_plugin, # === Inject custom plugin ===
         'callbacks': callbacks,
         'progress_bar_refresh_rate': 1,
         'logger': tb_logger,
@@ -286,7 +286,7 @@ def setup_trainer(config, callbacks):
         'max_epochs': config.optim_params.max_epochs,
         'default_root_dir': config.profiler_params.train_dir,
         'min_epochs': config.optim_params.min_epochs,
-        'log_every_n_steps': 1, # 设置为 1 表示每个 batch 都记录
+        'log_every_n_steps': 1, # Set to 1 to log every batch
         'accumulate_grad_batches': accumulation_steps,  # Gradient accumulation
     }
     
@@ -348,7 +348,7 @@ def train_model(trainer, model, data_module):
     _debug_log("main.py:train_model:entry", "Starting train_model", {"is_global_zero": trainer.is_global_zero}, "D")
     # #endregion
     
-    # [修正] 增加判断，防止 8 个进程同时 print 刷屏
+    # [Fix] Add check to prevent 8 processes from printing simultaneously
     if trainer.is_global_zero:
         print("Starting training...")
     
@@ -359,15 +359,15 @@ def train_model(trainer, model, data_module):
     _debug_log("main.py:train_model:fit_done", "trainer.fit completed", {"is_global_zero": trainer.is_global_zero}, "D")
     # #endregion
     
-    # [修正]
+    # [Fix]
     if trainer.is_global_zero:
         print("Training completed.")
         print("Starting evaluation...")
-    
+
     # Evaluate the model
     test_results = trainer.test(model, data_module)
-    
-    # [修正]
+
+    # [Fix]
     if trainer.is_global_zero:
         print("Evaluation completed.")
     
@@ -419,7 +419,7 @@ def train_and_evaluate(config):
             patience=config.optim_params.stop_patience, 
             min_delta=1e-6,
         ),
-        # 保存最佳模型
+        # Save the best model
         pl.callbacks.ModelCheckpoint(
             filename="best-{epoch}-{val_loss:.8f}",
             save_top_k=1,
@@ -427,30 +427,30 @@ def train_and_evaluate(config):
             verbose=True,
             monitor='validation/total_loss',
             mode='min',
-            save_on_train_epoch_end=False # 在验证步结束后保存
+            save_on_train_epoch_end=False # Save after validation step ends
         ),
-        # 每个epoch都保存checkpoint (用于断点恢复)
+        # Save checkpoint every epoch (for resuming training)
         pl.callbacks.ModelCheckpoint(
             filename="epoch-{epoch:04d}",
-            save_top_k=-1,  # -1 表示保存所有checkpoints
+            save_top_k=-1,  # -1 means save all checkpoints
             every_n_epochs=1,
             verbose=True,
             save_on_train_epoch_end=False
         )
     ]
     
-    # 添加按步数保存checkpoint的回调（如果配置启用）
+    # Add step-based checkpoint saving callback (if configured)
     if save_every_n_steps > 0:
         step_checkpoint_callback = pl.callbacks.ModelCheckpoint(
             filename="step-{step:08d}-epoch-{epoch:04d}",
-            save_top_k=-1,  # -1 表示保存所有checkpoints
+            save_top_k=-1,  # -1 means save all checkpoints
             every_n_train_steps=save_every_n_steps,
             verbose=True,
             save_on_train_epoch_end=False
         )
         callbacks.append(step_checkpoint_callback)
         
-        # 打印按步数保存的信息（只在主进程打印）
+        # Print step-based saving info (only on master process)
         if int(os.environ.get("LOCAL_RANK", 0)) == 0:
             print(f"[Checkpoint] Enabled step-based saving every {save_every_n_steps} training steps")
     
@@ -466,7 +466,7 @@ def train_and_evaluate(config):
         trainer, tb_logger = setup_trainer(config, callbacks)
         
         # Log version info to TensorBoard
-        # [修正] 关键：只有主进程 (Rank 0) 才有资格写 TensorBoard 日志
+        # [Fix] Key: Only the master process (Rank 0) is allowed to write TensorBoard logs
         if trainer.is_global_zero:
             version_info = get_full_version_info()
             for key, value in version_info.items():
@@ -476,7 +476,7 @@ def train_and_evaluate(config):
         test_results = train_model(trainer, model, data_module)
         
         # Log hyperparameters in tensorboard
-        # [修正] 关键：同样只有主进程记录超参数
+        # [Fix] Key: Similarly, only the master process logs hyperparameters
         if trainer.is_global_zero:
             hparam_dict = get_hparam_dict(config)
             hparam_dict['version'] = get_version() 
@@ -517,7 +517,7 @@ def HamGNN():
     #torch.autograd.set_detect_anomaly(True)
     pl.utilities.seed.seed_everything(666)
     
-    # [修正] 入口处的 Print 控制
+    # [Fix] Print control at entry point
     is_master = int(os.environ.get("LOCAL_RANK", 0)) == 0
     
     # Print version info on master process
@@ -539,7 +539,7 @@ def HamGNN():
     config.setup.hostname = hostname
     
     # Print configuration information on master process
-    # 只让主进程打印配置，否则你会看到 8 遍几百行的配置
+    # Only let the master process print config; otherwise you would see hundreds of lines repeated 8 times
     if is_master:
         pprint.pprint(config)
     
