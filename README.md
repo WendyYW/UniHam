@@ -6,7 +6,7 @@ This repository provides the dataset, pretrained models, and benchmark evaluatio
 
 ## Overview
 
-UniHam is a large-scale Hamiltonian learning dataset covering **80,000+** diverse crystalline materials with full **spin-orbit coupling (SOC)** treatment. The dataset is generated from first-principles DFT calculations using OpenMX with consistent high-quality settings across all materials. The benchmark evaluates Hamiltonian prediction accuracy through:
+UniHam is a large-scale Hamiltonian learning dataset covering **100,000+** diverse crystalline materials with full **spin-orbit coupling (SOC)** treatment. The dataset is generated from first-principles DFT calculations using OpenMX with consistent high-quality settings across all materials. The benchmark evaluates Hamiltonian prediction accuracy through:
 
 - **Hamiltonian MAE**: Direct comparison of predicted vs. ground-truth Hamiltonian matrices
 - **Band Structure**: Energy band comparison metrics (MAE, R², band gap error)
@@ -50,7 +50,7 @@ Uni-Ham/
 
 ## Dataset
 
-The full UniHam dataset contains **80,000+** structures for training and **2,001** structures for testing. Due to size constraints, this repository includes **10 example structures** from the test set.
+The full UniHam dataset contains **100,000+** structures for training and  testing. Due to size constraints, this repository includes **10 example structures** from the test set.
 
 **Full dataset download**: The complete dataset can be downloaded selectively using our provided tools. 
 
